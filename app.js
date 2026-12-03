@@ -136,21 +136,23 @@
     STANDARD_BLADES.forEach(function (blade) {
       var codes = (blade.productCode ? [blade.productCode] : []).concat(blade.altCodes || []);
       codes.forEach(function (code) {
-        var rs = RATCHETS.filter(function (r) { return (r.includedIn || []).indexOf(code) !== -1; });
+        // A blade with its ratchet built in (e.g. Vanish Lucifer) is sold with
+        // just a bit — pair it with a null ratchet instead of requiring one.
+        var rs = blade.integratedRatchet ? [null] : RATCHETS.filter(function (r) { return (r.includedIn || []).indexOf(code) !== -1; });
         var bs = BITS.filter(function (b) { return (b.includedIn || []).indexOf(code) !== -1; });
         if (!rs.length || !bs.length) return;
         var combos = [];
         rs.forEach(function (r) { bs.forEach(function (b) { combos.push([r, b]); }); });
         combos.slice(0, CAP).forEach(function (pair) {
-          var id = 'fb-' + blade.id + '-' + pair[0].id + '-' + pair[1].id;
+          var id = 'fb-' + blade.id + '-' + (pair[0] ? pair[0].id : 'integrated') + '-' + pair[1].id;
           if (seenIds[id]) return;
           seenIds[id] = true;
           products.push({
             id: id,
-            label: blade.name + ' (' + pair[0].id + ' / ' + pair[1].name + ')',
+            label: blade.name + ' (' + (pair[0] ? pair[0].id + ' / ' : '') + pair[1].name + ')',
             sub: code + (combos.length > 1 ? ' · one of ' + combos.length + ' known pairings for this code' : ''),
             image: blade.image, isCX: false,
-            blade: blade.id, ratchet: pair[0].id, bit: pair[1].id
+            blade: blade.id, ratchet: pair[0] ? pair[0].id : null, bit: pair[1].id
           });
         });
       });
@@ -660,7 +662,7 @@
       return isOwned('blades', p.lock) && isOwned('blades', p.main) && isOwned('blades', p.assist) &&
         isOwned('ratchets', p.ratchet) && isOwned('bits', p.bit);
     }
-    return isOwned('blades', p.blade) && isOwned('ratchets', p.ratchet) && isOwned('bits', p.bit);
+    return isOwned('blades', p.blade) && (p.ratchet == null || isOwned('ratchets', p.ratchet)) && isOwned('bits', p.bit);
   }
 
   function addFullBeyToOwned(p) {
@@ -671,7 +673,7 @@
     } else {
       store.owned.blades[p.blade] = true;
     }
-    store.owned.ratchets[p.ratchet] = true;
+    if (p.ratchet) store.owned.ratchets[p.ratchet] = true;
     store.owned.bits[p.bit] = true;
     saveStore();
   }
@@ -708,10 +710,12 @@
     }).join('');
     fbRatchet.innerHTML = optionsHTML(RATCHETS, 'ratchets', false);
     fbBit.innerHTML = optionsHTML(BITS, 'bits', false);
+    fbBlade.addEventListener('change', function () { syncIntegratedRatchet(fbBlade, fbRatchet, false); });
     document.getElementById('fbManualAdd').addEventListener('click', function () {
-      if (!fbBlade.value || !fbRatchet.value || !fbBit.value) return;
+      var integrated = bladeHasIntegratedRatchet(fbBlade.value);
+      if (!fbBlade.value || (!fbRatchet.value && !integrated) || !fbBit.value) return;
       store.owned.blades[fbBlade.value] = true;
-      store.owned.ratchets[fbRatchet.value] = true;
+      if (!integrated) store.owned.ratchets[fbRatchet.value] = true;
       store.owned.bits[fbBit.value] = true;
       saveStore();
       renderDatabase();
