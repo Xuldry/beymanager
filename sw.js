@@ -2,11 +2,12 @@
 // Bump CACHE_NAME whenever ANY app asset changes (html/css/js/data/media) —
 // the browser only re-runs install() when this file's bytes change, so a
 // same-named cache means edits silently keep serving stale content forever.
-const CACHE_NAME = 'beymanager-build8.02';
+const CACHE_NAME = 'beymanager-build8.10';
 const PRECACHE_URLS = [
   "./",
   "app.js",
   "data/bits.js",
+  "data/cx_products.js",
   "data/blades.js",
   "data/meta.js",
   "data/ratchets.js",

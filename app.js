@@ -158,32 +158,22 @@
       });
     });
 
-    var cxByCode = {};
-    BLADES.filter(function (b) { return b.isCX; }).forEach(function (b) {
-      var codes = (b.includedIn || []).slice();
-      if (b.productCode) codes.push(b.productCode);
-      codes.forEach(function (code) { (cxByCode[code] = cxByCode[code] || []).push(b); });
-    });
-    Object.keys(cxByCode).forEach(function (code) {
-      var locks = cxByCode[code].filter(function (b) { return b.role === 'Lock Chip'; });
-      var mains = cxByCode[code].filter(function (b) { return b.role === 'Main Blade'; });
-      var assists = cxByCode[code].filter(function (b) { return b.role === 'Assist Blade'; });
-      var rs = RATCHETS.filter(function (r) { return (r.includedIn || []).indexOf(code) !== -1; });
-      var bs = BITS.filter(function (b) { return (b.includedIn || []).indexOf(code) !== -1; });
-      if (!locks.length || !mains.length || !assists.length || !rs.length || !bs.length) return;
-      var combos = [];
-      locks.forEach(function (l) { mains.forEach(function (m) { assists.forEach(function (a) {
-        rs.forEach(function (r) { bs.forEach(function (b) { combos.push([l, m, a, r, b]); }); });
-      }); }); });
-      combos.slice(0, CAP).forEach(function (c) {
-        var name = c[0].name + ' + ' + c[1].name + ' + ' + c[2].name;
-        products.push({
-          id: 'fb-cx-' + c[0].id + '-' + c[1].id + '-' + c[2].id + '-' + c[3].id + '-' + c[4].id,
-          label: name + ' (' + c[3].id + ' / ' + c[4].name + ')',
-          sub: code + (combos.length > 1 ? ' · one of ' + combos.length + ' known pairings for this code' : ''),
-          image: c[1].image, isCX: true,
-          lock: c[0].id, main: c[1].id, assist: c[2].id, ratchet: c[3].id, bit: c[4].id
-        });
+    // CX sets come from an explicit product list (data/cx_products.js): random
+    // boosters hold several different sets under one code, and Expand Blade
+    // sets have four blade pieces, so pairing parts by shared code guesses wrong.
+    (window.CX_PRODUCTS_DATA || []).forEach(function (cp) {
+      var parts = cp.blades.map(function (id) { return byId.blades[id]; });
+      var bit = byId.bits[cp.bit];
+      if (parts.some(function (b) { return !b; }) || !bit || (cp.ratchet && !byId.ratchets[cp.ratchet])) return;
+      var face = parts.find(function (b) { return b.role === 'Metal Blade' || b.role === 'Main Blade'; }) || parts[0];
+      var partNames = parts.map(function (b) { return b.name; }).concat(cp.ratchet ? [cp.ratchet] : [], [bit.name]);
+      var codes = cp.codes.concat(cp.hasbroCodes);
+      products.push({
+        id: cp.id,
+        label: cp.name,
+        sub: partNames.join(' · ') + (codes.length ? ' — ' + codes.join(' / ') : '') + (cp.hasbroName ? ' · Hasbro: ' + cp.hasbroName : ''),
+        image: face.image, isCX: true,
+        blades: cp.blades.slice(), ratchet: cp.ratchet || null, bit: cp.bit
       });
     });
 
@@ -659,17 +649,15 @@
   // ---------------- add a bey I bought ----------------
   function fullBeyOwned(p) {
     if (p.isCX) {
-      return isOwned('blades', p.lock) && isOwned('blades', p.main) && isOwned('blades', p.assist) &&
-        isOwned('ratchets', p.ratchet) && isOwned('bits', p.bit);
+      return p.blades.every(function (id) { return isOwned('blades', id); }) &&
+        (p.ratchet == null || isOwned('ratchets', p.ratchet)) && isOwned('bits', p.bit);
     }
     return isOwned('blades', p.blade) && (p.ratchet == null || isOwned('ratchets', p.ratchet)) && isOwned('bits', p.bit);
   }
 
   function addFullBeyToOwned(p) {
     if (p.isCX) {
-      store.owned.blades[p.lock] = true;
-      store.owned.blades[p.main] = true;
-      store.owned.blades[p.assist] = true;
+      p.blades.forEach(function (id) { store.owned.blades[id] = true; });
     } else {
       store.owned.blades[p.blade] = true;
     }
