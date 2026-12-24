@@ -4,7 +4,7 @@
 // same-named cache means edits silently keep serving stale content forever.
 // media/variants/ (hundreds of color photos) is left out on purpose: those are
 // cached as they're viewed, so installing the app stays small.
-const CACHE_NAME = 'beymanager-build8.20';
+const CACHE_NAME = 'beymanager-build8.21';
 const PRECACHE_URLS = [
   "./",
   "app.js",

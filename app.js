@@ -136,10 +136,12 @@
     (window.RELEASES_DATA || []).forEach(function (rel) {
       function add(cat, id) {
         var image = rel.images && rel.images[id];
-        // A photo of the whole bey shows the blade's color well enough, but
-        // not the ratchet's or bit's.
-        if (!image && cat === 'blades' && byId.blades[id] && isFaceBlade(byId.blades[id])) image = rel.photo;
-        (VARIANTS[cat][id] = VARIANTS[cat][id] || []).push({ key: rel.id, label: rel.name, sub: releaseColorText(rel), image: variantImg(image) });
+        // No photo of just this part: fall back to the whole bey in that
+        // color. It stands in for the blade as is; for anything else it's
+        // flagged so the UI can say what it's showing.
+        var whole = !image && !!rel.photo && !(cat === 'blades' && byId.blades[id] && isFaceBlade(byId.blades[id]));
+        if (!image) image = rel.photo;
+        (VARIANTS[cat][id] = VARIANTS[cat][id] || []).push({ key: rel.id, label: rel.name, sub: releaseColorText(rel), image: variantImg(image), whole: whole });
       }
       rel.blades.forEach(function (id) { add('blades', id); });
       if (rel.ratchet) add('ratchets', rel.ratchet);
@@ -480,7 +482,7 @@
   function partImg(p) { return p.image || PLACEHOLDER_IMG; }
   // Shows the color you own, when there's a photo of it.
   function ownedPartImg(cat, p) {
-    var mine = partVariants(cat, p.id).find(function (v) { return v.image && ownedVariantCount(cat, p.id, v.key); });
+    var mine = partVariants(cat, p.id).find(function (v) { return v.image && !v.whole && ownedVariantCount(cat, p.id, v.key); });
     return mine ? mine.image : partImg(p);
   }
 
@@ -551,7 +553,7 @@
     function row(v) {
       var n = ownedVariantCount(cat, id, v.key);
       return '<div class="variant-row' + (n ? ' owned' : '') + '">' + (v.key ? '<img src="' + (v.image || PLACEHOLDER_IMG) + '" alt="" loading="lazy">' : '') + '<div><div class="name">' + escapeHtml(v.label) + '</div>' +
-        (v.sub ? '<div class="reason">' + escapeHtml(v.sub) + '</div>' : '') + '</div>' +
+        (v.sub || v.whole ? '<div class="reason">' + escapeHtml([v.sub, v.whole ? 'photo shows the full bey' : ''].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>' +
         stepperHTML(n, 'data-key="' + escapeAttr(v.key) + '"') + '</div>';
     }
     var mine = variants.filter(function (v) { return ownedVariantCount(cat, id, v.key); });
