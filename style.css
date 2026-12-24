@@ -264,9 +264,11 @@ body {
   position: absolute;
   top: 8px;
   right: 8px;
-  width: 22px;
+  min-width: 22px;
   height: 22px;
-  border-radius: 50%;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border-radius: 11px;
   background: rgba(0,0,0,0.5);
   border: 1px solid var(--border);
   display: flex;
@@ -704,6 +706,63 @@ body {
   font-size: 11px;
   color: var(--text-dim);
 }
+
+/* ---------------- color variants + copy counts ---------------- */
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.stepper b { min-width: 14px; text-align: center; font-size: 14px; }
+
+.step-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.step-btn:hover { border-color: var(--accent); }
+
+.variant-head { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+
+.variant-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.variant-row .name { font-size: 13px; }
+.variant-row.owned .name { color: var(--stamina); font-weight: 600; }
+.variant-row .reason { font-size: 11px; color: var(--text-dim); }
+
+#variantSection summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-dim);
+  padding: 10px 0;
+}
+
+.fb-actions {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fb-btn { width: auto; min-height: 34px; padding: 6px 10px; font-size: 12px; }
 
 /* ---------------- tier list tab ---------------- */
 .tier-section-title {

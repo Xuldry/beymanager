@@ -124,6 +124,36 @@
   // `productCode` cross-references already in the data — no extra scraping.
   // A product code with more than one valid ratchet/bit (random boosters) is
   // expanded into one selectable row per real pairing rather than guessed at.
+  function explicitReleases() {
+    return (window.RELEASES_DATA || []).concat(window.CX_PRODUCTS_DATA || []);
+  }
+
+  // Every known release of a part = its color variants, one per release:
+  // explicit releases first, then any product code the part is listed under
+  // that no explicit release already accounts for.
+  function partVariants(cat, id) {
+    var p = byId[cat][id];
+    if (!p) return [];
+    var covered = {}, out = [];
+    explicitReleases().forEach(function (rel) {
+      var has = cat === 'blades' ? rel.blades.indexOf(id) !== -1 : (cat === 'ratchets' ? rel.ratchet === id : rel.bit === id);
+      if (!has) return;
+      var codes = rel.codes.concat(rel.hasbroCodes);
+      codes.forEach(function (c) { covered[c] = true; });
+      out.push({ key: rel.id, label: rel.hasbroName || rel.name, sub: codes.join(' / ') });
+    });
+    var seen = {};
+    [p.productCode].concat(p.altCodes || [], p.includedIn || []).forEach(function (code) {
+      if (!code || covered[code] || seen[code]) return;
+      seen[code] = true;
+      var names = cat === 'blades' ? [] : STANDARD_BLADES.filter(function (b) {
+        return b.productCode === code || (b.altCodes || []).indexOf(code) !== -1;
+      }).map(function (b) { return spacedPartName(b.name); });
+      out.push({ key: code, label: code, sub: names.length > 3 ? names.slice(0, 3).join(', ') + '…' : names.join(', ') });
+    });
+    return out;
+  }
+
   function computeFullBeyProducts() {
     var CAP = 12;
     var products = [];
@@ -133,6 +163,9 @@
     // Takara Tomy code) — check productCode plus any known altCodes and
     // dedupe the resulting (blade,ratchet,bit) triples by id.
     var seenIds = {};
+    (window.RELEASES_DATA || []).forEach(function (r) {
+      if (r.blades.length === 1) seenIds['fb-' + r.blades[0] + '-' + (r.ratchet || 'integrated') + '-' + r.bit] = true;
+    });
     STANDARD_BLADES.forEach(function (blade) {
       var codes = (blade.productCode ? [blade.productCode] : []).concat(blade.altCodes || []);
       codes.forEach(function (code) {
@@ -152,28 +185,31 @@
             label: blade.name + ' (' + (pair[0] ? pair[0].id + ' / ' : '') + pair[1].name + ')',
             sub: code + (combos.length > 1 ? ' · one of ' + combos.length + ' known pairings for this code' : ''),
             image: blade.image, isCX: false,
-            blade: blade.id, ratchet: pair[0] ? pair[0].id : null, bit: pair[1].id
+            blades: [blade.id], ratchet: pair[0] ? pair[0].id : null, bit: pair[1].id,
+            variantKey: code
           });
         });
       });
     });
 
-    // CX sets come from an explicit product list (data/cx_products.js): random
-    // boosters hold several different sets under one code, and Expand Blade
-    // sets have four blade pieces, so pairing parts by shared code guesses wrong.
-    (window.CX_PRODUCTS_DATA || []).forEach(function (cp) {
-      var parts = cp.blades.map(function (id) { return byId.blades[id]; });
-      var bit = byId.bits[cp.bit];
-      if (parts.some(function (b) { return !b; }) || !bit || (cp.ratchet && !byId.ratchets[cp.ratchet])) return;
+    // Explicit release lists (data/releases.js, data/cx_products.js) — exact
+    // parts, no guessing. CX needs this because random boosters hold several
+    // different sets under one code, and Expand Blade sets have four blade pieces.
+    explicitReleases().forEach(function (rel) {
+      var parts = rel.blades.map(function (id) { return byId.blades[id]; });
+      var bit = byId.bits[rel.bit];
+      if (parts.some(function (b) { return !b; }) || !bit || (rel.ratchet && !byId.ratchets[rel.ratchet])) return;
+      var isCX = parts[0].isCX;
       var face = parts.find(function (b) { return b.role === 'Metal Blade' || b.role === 'Main Blade'; }) || parts[0];
-      var partNames = parts.map(function (b) { return b.name; }).concat(cp.ratchet ? [cp.ratchet] : [], [bit.name]);
-      var codes = cp.codes.concat(cp.hasbroCodes);
+      var partNames = parts.map(function (b) { return b.name; }).concat(rel.ratchet ? [rel.ratchet] : [], [bit.name]);
+      var codes = rel.codes.concat(rel.hasbroCodes);
       products.push({
-        id: cp.id,
-        label: cp.name,
-        sub: partNames.join(' · ') + (codes.length ? ' — ' + codes.join(' / ') : '') + (cp.hasbroName ? ' · Hasbro: ' + cp.hasbroName : ''),
-        image: face.image, isCX: true,
-        blades: cp.blades.slice(), ratchet: cp.ratchet || null, bit: cp.bit
+        id: rel.id,
+        label: rel.name,
+        sub: partNames.join(' · ') + (codes.length ? ' — ' + codes.join(' / ') : '') + (rel.hasbroName ? ' · Hasbro: ' + rel.hasbroName : ''),
+        image: face.image, isCX: isCX,
+        blades: rel.blades.slice(), ratchet: rel.ratchet || null, bit: rel.bit,
+        variantKey: rel.id
       });
     });
 
@@ -186,6 +222,10 @@
   var store = loadStore();
   rebuildDerived();
 
+  // backupVersion 6: owned[cat][id] went from `true` to a count per color
+  // variant, { variantKey: copies }, where the key is a release id/code and ''
+  // means "color not specified". Older data is upgraded on load as one
+  // unspecified copy.
   // backupVersion 5: adds customMeta (your own manually-entered weekly tier
   // list, overriding the bundled data/meta.js snapshot when present), on top
   // of backupVersion 3's decks. Purely additive — an older backup still
@@ -193,12 +233,30 @@
   // stats/battle features (battles, opponentProfiles, ordinalLists,
   // measuredOverrides, learnedStats, weightOverrides) are no longer read or
   // created, but are left untouched if present so old backups round-trip.
+  function normalizeOwned(map) {
+    Object.keys(map).forEach(function (id) {
+      var v = map[id], out = {};
+      if (v === true) out[''] = 1;
+      else if (typeof v === 'number') out[''] = v;
+      else if (v && typeof v === 'object') out = v;
+      Object.keys(out).forEach(function (k) {
+        out[k] = Math.floor(Number(out[k]));
+        if (!(out[k] > 0)) delete out[k];
+      });
+      if (Object.keys(out).length) map[id] = out;
+      else delete map[id];
+    });
+  }
+
   function normalizeStore(s) {
     if (!s || typeof s !== 'object') s = {};
     if (!s.owned || typeof s.owned !== 'object') s.owned = {};
     if (!s.owned.blades) s.owned.blades = {};
     if (!s.owned.ratchets) s.owned.ratchets = {};
     if (!s.owned.bits) s.owned.bits = {};
+    normalizeOwned(s.owned.blades);
+    normalizeOwned(s.owned.ratchets);
+    normalizeOwned(s.owned.bits);
     if (!Array.isArray(s.combos)) s.combos = [];
     if (!Array.isArray(s.decks)) s.decks = [];
     if (!s.customParts || typeof s.customParts !== 'object') s.customParts = {};
@@ -224,10 +282,19 @@
   }
 
   function isOwned(cat, id) { return !!store.owned[cat][id]; }
-  function toggleOwned(cat, id) {
-    if (store.owned[cat][id]) delete store.owned[cat][id];
-    else store.owned[cat][id] = true;
-    saveStore();
+  function ownedVariantCount(cat, id, key) { return (store.owned[cat][id] && store.owned[cat][id][key]) || 0; }
+  function ownedCount(cat, id) {
+    var v = store.owned[cat][id] || {};
+    return Object.keys(v).reduce(function (n, k) { return n + v[k]; }, 0);
+  }
+  // Changes how many copies of one variant are owned. Doesn't save — callers
+  // often change several parts at once, then call saveStore().
+  function changeOwned(cat, id, key, delta) {
+    var v = store.owned[cat][id] || {};
+    var n = (v[key] || 0) + delta;
+    if (n > 0) v[key] = n; else delete v[key];
+    if (Object.keys(v).length) store.owned[cat][id] = v;
+    else delete store.owned[cat][id];
   }
 
   // ---------------- backup / restore ----------------
@@ -235,12 +302,12 @@
   // thing to a real, portable, user-controlled "database file" this app can
   // offer, and doubles as the way to move data between devices/browsers.
   function backupSummary(s) {
-    var ownedCount = Object.keys(s.owned.blades).length + Object.keys(s.owned.ratchets).length + Object.keys(s.owned.bits).length;
-    return ownedCount + ' owned part' + (ownedCount === 1 ? '' : 's') + ', ' + s.combos.length + ' saved combo' + (s.combos.length === 1 ? '' : 's');
+    var partCount = Object.keys(s.owned.blades).length + Object.keys(s.owned.ratchets).length + Object.keys(s.owned.bits).length;
+    return partCount + ' owned part' + (partCount === 1 ? '' : 's') + ', ' + s.combos.length + ' saved combo' + (s.combos.length === 1 ? '' : 's');
   }
 
   document.getElementById('btnExportBackup').addEventListener('click', function () {
-    var payload = { app: 'beymanager', backupVersion: 5, exportedAt: new Date().toISOString(), data: store };
+    var payload = { app: 'beymanager', backupVersion: 6, exportedAt: new Date().toISOString(), data: store };
     var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
@@ -459,7 +526,8 @@
   function partImg(p) { return p.image || PLACEHOLDER_IMG; }
 
   function partCardHTML(cat, p) {
-    var owned = isOwned(cat, p.id);
+    var copies = ownedCount(cat, p.id);
+    var owned = copies > 0;
     var name = partDisplayName(cat, p);
     var sub = '';
     if (cat === 'blades') {
@@ -476,7 +544,7 @@
       (p.isHasbroRetool ? '<span class="type-badge" style="background:rgba(255,255,255,0.1);color:var(--text-dim)">Hasbro</span>' : '');
     return (
       '<div class="part-card' + (owned ? ' owned' : '') + '" data-cat="' + cat + '" data-id="' + escapeAttr(p.id) + '">' +
-        '<div class="owned-check">' + (owned ? '✓' : '') + '</div>' +
+        '<div class="owned-check">' + (owned ? (copies > 1 ? '×' + copies : '✓') : '') + '</div>' +
         '<img src="' + partImg(p) + '" alt="' + escapeAttr(name) + '" loading="lazy" onerror="this.style.opacity=0.2">' +
         '<div class="part-name">' + escapeHtml(name) + ' ' + metaTierBadgeHTML(cat, p.id) + '</div>' +
         '<div class="part-sub">' + escapeHtml(sub) + '</div>' +
@@ -503,6 +571,40 @@
   document.getElementById('modalClose').addEventListener('click', closeModal);
   modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
   function closeModal() { modal.classList.remove('open'); }
+
+  // "− n +" control; the − only appears once there's something to remove.
+  function stepperHTML(count, attrs) {
+    return '<span class="stepper">' +
+      (count ? '<button type="button" class="step-btn" data-step="-1" ' + attrs + ' aria-label="Remove one">−</button><b>' + count + '</b>' : '') +
+      '<button type="button" class="step-btn" data-step="1" ' + attrs + ' aria-label="Add one">+</button></span>';
+  }
+
+  // Copies owned per color variant. Variants you own (plus "not specified")
+  // stay visible; the rest fold away, since a common ratchet has dozens.
+  function variantSectionHTML(cat, id) {
+    var variants = partVariants(cat, id);
+    var known = {};
+    variants.forEach(function (v) { known[v.key] = true; });
+    // A copy stored under a release no longer in the data still counts.
+    Object.keys(store.owned[cat][id] || {}).forEach(function (k) {
+      if (k && !known[k]) variants.push({ key: k, label: k, sub: '' });
+    });
+    function row(v) {
+      var n = ownedVariantCount(cat, id, v.key);
+      return '<div class="variant-row' + (n ? ' owned' : '') + '"><div><div class="name">' + escapeHtml(v.label) + '</div>' +
+        (v.sub ? '<div class="reason">' + escapeHtml(v.sub) + '</div>' : '') + '</div>' +
+        stepperHTML(n, 'data-key="' + escapeAttr(v.key) + '"') + '</div>';
+    }
+    var mine = variants.filter(function (v) { return ownedVariantCount(cat, id, v.key); });
+    var others = variants.filter(function (v) { return !ownedVariantCount(cat, id, v.key); });
+    var total = ownedCount(cat, id);
+    return '<div id="variantSection" style="margin-top:14px">' +
+      '<div class="variant-head">' + (total ? '✓ You own ' + total : 'Not in your collection') + '</div>' +
+      mine.map(row).join('') +
+      row({ key: '', label: variants.length ? 'Color not specified' : 'My copies', sub: '' }) +
+      (others.length ? '<details><summary>' + (mine.length ? 'Other releases' : 'Pick the release / color') + ' (' + others.length + ')</summary>' + others.map(row).join('') + '</details>' : '') +
+      '</div>';
+  }
 
   function openPartModal(cat, id) {
     var p = byId[cat][id];
@@ -535,7 +637,6 @@
       if (p.includedIn && p.includedIn.length) rows.push(['Included in', p.includedIn.join(', ')]);
     }
     if (p.aliases && p.aliases.length) rows.push(['Also known as', p.aliases.join(', ')]);
-    var owned = isOwned(cat, id);
 
     document.getElementById('modalContent').innerHTML =
       '<div class="modal-content">' +
@@ -546,15 +647,23 @@
       rows.map(function (r) {
         return '<div class="modal-spec-row"><span>' + r[0] + '</span><span>' + escapeHtml(r[1]) + '</span></div>';
       }).join('') +
-      '<button class="modal-own-btn' + (owned ? ' is-owned' : '') + '" id="modalOwnBtn" style="margin-top:14px">' +
-        (owned ? '✓ In your collection' : '+ Add to my collection') +
-      '</button>' +
+      variantSectionHTML(cat, id) +
       (p.isCustom ? '<button class="modal-own-btn" id="modalDeleteBtn" style="margin-top:8px;border-color:var(--attack);color:var(--attack)">Remove this custom part</button>' : '') +
       '</div>';
-    document.getElementById('modalOwnBtn').addEventListener('click', function () {
-      toggleOwned(cat, id);
-      openPartModal(cat, id);
-      renderDatabase();
+    document.querySelectorAll('#variantSection [data-step]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        changeOwned(cat, id, btn.dataset.key, Number(btn.dataset.step));
+        saveStore();
+        var openList = document.querySelector('#variantSection details');
+        var wasOpen = !!(openList && openList.open);
+        var scroller = document.querySelector('.part-modal-inner'), top = scroller.scrollTop;
+        openPartModal(cat, id);
+        openList = document.querySelector('#variantSection details');
+        if (openList) openList.open = wasOpen;
+        scroller.scrollTop = top;
+        renderDatabase();
+        renderOwnershipSummary();
+      });
     });
     var delBtn = document.getElementById('modalDeleteBtn');
     if (delBtn) {
@@ -636,7 +745,7 @@
         part.isFused = false;
       }
       store.customParts[cat].push(part);
-      if (owned) store.owned[cat][id] = true;
+      if (owned) changeOwned(cat, id, '', 1);
       saveStore();
       rebuildDerived();
       populateSeriesFilter();
@@ -647,23 +756,30 @@
   }
 
   // ---------------- add a bey I bought ----------------
-  function fullBeyOwned(p) {
-    if (p.isCX) {
-      return p.blades.every(function (id) { return isOwned('blades', id); }) &&
-        (p.ratchet == null || isOwned('ratchets', p.ratchet)) && isOwned('bits', p.bit);
-    }
-    return isOwned('blades', p.blade) && (p.ratchet == null || isOwned('ratchets', p.ratchet)) && isOwned('bits', p.bit);
+  function productParts(p) {
+    return p.blades.map(function (id) { return ['blades', id]; })
+      .concat(p.ratchet ? [['ratchets', p.ratchet]] : [], [['bits', p.bit]]);
   }
-
-  function addFullBeyToOwned(p) {
-    if (p.isCX) {
-      p.blades.forEach(function (id) { store.owned.blades[id] = true; });
-    } else {
-      store.owned.blades[p.blade] = true;
-    }
-    if (p.ratchet) store.owned.ratchets[p.ratchet] = true;
-    store.owned.bits[p.bit] = true;
+  function minOverParts(p, fn) {
+    return Math.min.apply(null, productParts(p).map(function (x) { return fn(x[0], x[1]); }));
+  }
+  // How many complete copies of this exact release are owned.
+  function fullBeyCount(p) {
+    return minOverParts(p, function (cat, id) { return ownedVariantCount(cat, id, p.variantKey); });
+  }
+  // True when every part is owned but with no release recorded (typical of
+  // anything added before variants existed) — it can be labeled as this
+  // release instead of being added a second time.
+  function fullBeyUnlabeled(p) {
+    return minOverParts(p, function (cat, id) { return ownedVariantCount(cat, id, ''); }) > 0;
+  }
+  function changeFullBey(p, delta) {
+    productParts(p).forEach(function (x) { changeOwned(x[0], x[1], p.variantKey, delta); });
     saveStore();
+  }
+  function labelFullBey(p) {
+    productParts(p).forEach(function (x) { changeOwned(x[0], x[1], '', -1); });
+    changeFullBey(p, 1);
   }
 
   document.getElementById('btnAddBey').addEventListener('click', openAddBeyModal);
@@ -672,7 +788,7 @@
     document.getElementById('modalContent').innerHTML =
       '<div class="modal-content">' +
       '<h2 style="margin:0 0 10px">Add a bey I bought</h2>' +
-      '<p class="hint">Search for the set you bought — this marks every one of its parts as owned in one tap. This list only covers pairings our source database happens to cross-reference (mostly Japan/Takara Tomy releases), so a Hasbro or EU set with a different ratchet/bit than the Japanese original may not show up here — if so, use "Pick the exact parts yourself" below instead.</p>' +
+      '<p class="hint">Search for the set you bought — this adds one copy of each of its parts, in that release\'s color. Bought a second one? Tap + again. If you already had the parts marked as owned, "Already mine" records which release they came from without adding another copy. Set not here? Use "Pick the exact parts yourself" below.</p>' +
       '<input type="search" id="fbSearch" placeholder="e.g. Dran Sword, PhoenixRudder…" ' +
         'style="width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-elev-2);color:var(--text);margin-bottom:10px;box-sizing:border-box">' +
       '<div id="fbResults" style="max-height:36vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px"></div>' +
@@ -682,7 +798,7 @@
           '<div class="picker-group"><label>Blade</label><select id="fbBlade"></select></div>' +
           '<div class="picker-group"><label>Ratchet</label><select id="fbRatchet"></select></div>' +
           '<div class="picker-group"><label>Bit</label><select id="fbBit"></select></div>' +
-          '<button class="btn-primary" id="fbManualAdd" style="margin-top:8px">Mark these as owned</button>' +
+          '<button class="btn-primary" id="fbManualAdd" style="margin-top:8px">Add one of each</button>' +
         '</div>' +
       '</details>' +
       '</div>';
@@ -702,15 +818,15 @@
     document.getElementById('fbManualAdd').addEventListener('click', function () {
       var integrated = bladeHasIntegratedRatchet(fbBlade.value);
       if (!fbBlade.value || (!fbRatchet.value && !integrated) || !fbBit.value) return;
-      store.owned.blades[fbBlade.value] = true;
-      if (!integrated) store.owned.ratchets[fbRatchet.value] = true;
-      store.owned.bits[fbBit.value] = true;
+      changeOwned('blades', fbBlade.value, '', 1);
+      if (!integrated) changeOwned('ratchets', fbRatchet.value, '', 1);
+      changeOwned('bits', fbBit.value, '', 1);
       saveStore();
       renderDatabase();
       renderFbResults(document.getElementById('fbSearch').value);
       var btn = document.getElementById('fbManualAdd');
       btn.textContent = '✓ Added';
-      setTimeout(function () { btn.textContent = 'Mark these as owned'; }, 1200);
+      setTimeout(function () { btn.textContent = 'Add one of each'; }, 1200);
     });
 
     modal.classList.add('open');
@@ -729,20 +845,27 @@
       return;
     }
     results.innerHTML = filtered.slice(0, 80).map(function (p) {
-      var owned = fullBeyOwned(p);
+      var n = fullBeyCount(p);
+      var idAttr = 'data-set="' + escapeAttr(p.id) + '"';
       return '<div class="suggested-part-row">' +
         '<img src="' + partImg(p) + '" alt="" loading="lazy" onerror="this.style.opacity=0.2">' +
         '<div><div class="name">' + escapeHtml(p.label) + '</div><div class="reason">' + escapeHtml(p.sub) + '</div></div>' +
-        '<button class="btn-primary" data-add="' + p.id + '" style="margin-left:auto;padding:6px 10px;font-size:12px"' + (owned ? ' disabled' : '') + '>' +
-          (owned ? '✓ Owned' : 'Add') +
-        '</button>' +
+        '<div class="fb-actions">' +
+          (!n && fullBeyUnlabeled(p) ? '<button class="btn-secondary fb-btn" data-label ' + idAttr + '>Already mine</button>' : '') +
+          (n ? stepperHTML(n, idAttr) : '<button class="btn-primary fb-btn" data-step="1" ' + idAttr + '>Add</button>') +
+        '</div>' +
         '</div>';
     }).join('');
-    results.querySelectorAll('[data-add]').forEach(function (btn) {
+    results.querySelectorAll('[data-set]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        addFullBeyToOwned(FULL_BEY_BY_ID[btn.dataset.add]);
+        var p = FULL_BEY_BY_ID[btn.dataset.set];
+        if (btn.hasAttribute('data-label')) labelFullBey(p);
+        else changeFullBey(p, Number(btn.dataset.step));
+        var top = results.scrollTop;
         renderFbResults(document.getElementById('fbSearch').value);
+        results.scrollTop = top;
         renderDatabase();
+        renderOwnershipSummary();
       });
     });
   }
@@ -1515,17 +1638,21 @@
     return dataset.filter(function (p) { return isOwned(cat, p.id); });
   }
 
+  function copiesOf(cat) {
+    return Object.keys(store.owned[cat]).reduce(function (n, id) { return n + (byId[cat][id] ? ownedCount(cat, id) : 0); }, 0);
+  }
+
   function renderOwnershipSummary() {
     var ob = ownedList('blades', STANDARD_BLADES.concat(CX_LOCKCHIPS, CX_MAINBLADES, CX_ASSISTBLADES));
     var or_ = ownedList('ratchets', RATCHETS);
     var obit = ownedList('bits', BITS);
     var cards = [
-      ['Blades', ob.length, BLADES.length],
-      ['Ratchets', or_.length, RATCHETS.length],
-      ['Bits', obit.length, BITS.length]
+      ['Blades', ob.length, BLADES.length, copiesOf('blades')],
+      ['Ratchets', or_.length, RATCHETS.length, copiesOf('ratchets')],
+      ['Bits', obit.length, BITS.length, copiesOf('bits')]
     ];
     var html = cards.map(function (c) {
-      return '<div class="summary-card"><div class="big">' + c[1] + '<span style="color:var(--text-dim);font-size:14px">/' + c[2] + '</span></div><div class="lbl">' + c[0] + ' owned</div></div>';
+      return '<div class="summary-card"><div class="big">' + c[1] + '<span style="color:var(--text-dim);font-size:14px">/' + c[2] + '</span></div><div class="lbl">' + c[0] + ' owned' + (c[3] > c[1] ? ' · ' + c[3] + ' copies' : '') + '</div></div>';
     }).join('');
     document.getElementById('ownershipSummary').innerHTML = html;
   }
