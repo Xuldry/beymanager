@@ -24,6 +24,7 @@
     RATCHETS.forEach(function (r) { byId.ratchets[r.id] = r; });
     BITS.forEach(function (b) { byId.bits[b.id] = b; });
 
+    computeVariants();
     FULL_BEY_PRODUCTS = computeFullBeyProducts();
     FULL_BEY_BY_ID = {};
     FULL_BEY_PRODUCTS.forEach(function (p) { FULL_BEY_BY_ID[p.id] = p; });
@@ -119,101 +120,54 @@
     }
   }
 
-  // Reconstructs "as sold" Blade+Ratchet+Bit (or, for CX, LockChip+MainBlade+
-  // AssistBlade+Ratchet+Bit) groupings purely from the scraped `includedIn` /
-  // `productCode` cross-references already in the data — no extra scraping.
-  // A product code with more than one valid ratchet/bit (random boosters) is
-  // expanded into one selectable row per real pairing rather than guessed at.
-  function explicitReleases() {
-    return (window.RELEASES_DATA || []).concat(window.CX_PRODUCTS_DATA || []);
+  // Everything about retail sets and colors comes from data/releases.js. Each
+  // release is one row in "Add a bey I bought" and one color variant of every
+  // part inside it.
+  function releaseColorText(rel) {
+    return [rel.code, rel.product, rel.color].filter(Boolean).join(' · ');
   }
+  function variantImg(file) { return file ? 'media/variants/' + file : ''; }
+  function isFaceBlade(b) { return !b.isCX || b.role === 'Metal Blade' || b.role === 'Main Blade'; }
 
-  // Every known release of a part = its color variants, one per release:
-  // explicit releases first, then any product code the part is listed under
-  // that no explicit release already accounts for.
-  function partVariants(cat, id) {
-    var p = byId[cat][id];
-    if (!p) return [];
-    var covered = {}, out = [];
-    explicitReleases().forEach(function (rel) {
-      var has = cat === 'blades' ? rel.blades.indexOf(id) !== -1 : (cat === 'ratchets' ? rel.ratchet === id : rel.bit === id);
-      if (!has) return;
-      var codes = rel.codes.concat(rel.hasbroCodes);
-      codes.forEach(function (c) { covered[c] = true; });
-      out.push({ key: rel.id, label: rel.hasbroName || rel.name, sub: codes.join(' / ') });
+  // Indexes releases by part: VARIANTS[cat][partId] = [{ key, label, sub, image }].
+  var VARIANTS;
+  function computeVariants() {
+    VARIANTS = { blades: {}, ratchets: {}, bits: {} };
+    (window.RELEASES_DATA || []).forEach(function (rel) {
+      function add(cat, id) {
+        var image = rel.images && rel.images[id];
+        // A photo of the whole bey shows the blade's color well enough, but
+        // not the ratchet's or bit's.
+        if (!image && cat === 'blades' && byId.blades[id] && isFaceBlade(byId.blades[id])) image = rel.photo;
+        (VARIANTS[cat][id] = VARIANTS[cat][id] || []).push({ key: rel.id, label: rel.name, sub: releaseColorText(rel), image: variantImg(image) });
+      }
+      rel.blades.forEach(function (id) { add('blades', id); });
+      if (rel.ratchet) add('ratchets', rel.ratchet);
+      if (rel.bit) add('bits', rel.bit);
     });
-    var seen = {};
-    [p.productCode].concat(p.altCodes || [], p.includedIn || []).forEach(function (code) {
-      if (!code || covered[code] || seen[code]) return;
-      seen[code] = true;
-      var names = cat === 'blades' ? [] : STANDARD_BLADES.filter(function (b) {
-        return b.productCode === code || (b.altCodes || []).indexOf(code) !== -1;
-      }).map(function (b) { return spacedPartName(b.name); });
-      out.push({ key: code, label: code, sub: names.length > 3 ? names.slice(0, 3).join(', ') + '…' : names.join(', ') });
-    });
-    return out;
   }
+  function partVariants(cat, id) { return VARIANTS[cat][id] || []; }
 
   function computeFullBeyProducts() {
-    var CAP = 12;
     var products = [];
-
-    // A blade can have more than one real retail SKU (e.g. a Hasbro/EU
-    // re-release pairs it with a different ratchet/bit than the original
-    // Takara Tomy code) — check productCode plus any known altCodes and
-    // dedupe the resulting (blade,ratchet,bit) triples by id.
-    var seenIds = {};
-    (window.RELEASES_DATA || []).forEach(function (r) {
-      if (r.blades.length === 1) seenIds['fb-' + r.blades[0] + '-' + (r.ratchet || 'integrated') + '-' + r.bit] = true;
-    });
-    STANDARD_BLADES.forEach(function (blade) {
-      var codes = (blade.productCode ? [blade.productCode] : []).concat(blade.altCodes || []);
-      codes.forEach(function (code) {
-        // A blade with its ratchet built in (e.g. Vanish Lucifer) is sold with
-        // just a bit — pair it with a null ratchet instead of requiring one.
-        var rs = blade.integratedRatchet ? [null] : RATCHETS.filter(function (r) { return (r.includedIn || []).indexOf(code) !== -1; });
-        var bs = BITS.filter(function (b) { return (b.includedIn || []).indexOf(code) !== -1; });
-        if (!rs.length || !bs.length) return;
-        var combos = [];
-        rs.forEach(function (r) { bs.forEach(function (b) { combos.push([r, b]); }); });
-        combos.slice(0, CAP).forEach(function (pair) {
-          var id = 'fb-' + blade.id + '-' + (pair[0] ? pair[0].id : 'integrated') + '-' + pair[1].id;
-          if (seenIds[id]) return;
-          seenIds[id] = true;
-          products.push({
-            id: id,
-            label: blade.name + ' (' + (pair[0] ? pair[0].id + ' / ' : '') + pair[1].name + ')',
-            sub: code + (combos.length > 1 ? ' · one of ' + combos.length + ' known pairings for this code' : ''),
-            image: blade.image, isCX: false,
-            blades: [blade.id], ratchet: pair[0] ? pair[0].id : null, bit: pair[1].id,
-            variantKey: code
-          });
-        });
-      });
-    });
-
-    // Explicit release lists (data/releases.js, data/cx_products.js) — exact
-    // parts, no guessing. CX needs this because random boosters hold several
-    // different sets under one code, and Expand Blade sets have four blade pieces.
-    explicitReleases().forEach(function (rel) {
-      var parts = rel.blades.map(function (id) { return byId.blades[id]; });
+    (window.RELEASES_DATA || []).forEach(function (rel) {
+      if (rel.partOnly) return;
+      var blades = rel.blades.map(function (id) { return byId.blades[id]; });
       var bit = byId.bits[rel.bit];
-      if (parts.some(function (b) { return !b; }) || !bit || (rel.ratchet && !byId.ratchets[rel.ratchet])) return;
-      var isCX = parts[0].isCX;
-      var face = parts.find(function (b) { return b.role === 'Metal Blade' || b.role === 'Main Blade'; }) || parts[0];
-      var partNames = parts.map(function (b) { return b.name; }).concat(rel.ratchet ? [rel.ratchet] : [], [bit.name]);
-      var codes = rel.codes.concat(rel.hasbroCodes);
+      if (blades.some(function (b) { return !b; }) || !bit || (rel.ratchet && !byId.ratchets[rel.ratchet])) return;
+      var face = blades.find(isFaceBlade) || blades[0];
+      var image = (rel.images && rel.images[face.id]) || rel.photo;
+      var partNames = blades.map(function (b) { return b.name; }).concat(rel.ratchet ? [rel.ratchet] : [], [bit.name]);
       products.push({
         id: rel.id,
         label: rel.name,
-        sub: partNames.join(' · ') + (codes.length ? ' — ' + codes.join(' / ') : '') + (rel.hasbroName ? ' · Hasbro: ' + rel.hasbroName : ''),
-        image: face.image, isCX: isCX,
-        blades: rel.blades.slice(), ratchet: rel.ratchet || null, bit: rel.bit,
-        variantKey: rel.id
+        sub: (rel.brand === 'hasbro' ? 'Hasbro ' : 'Takara Tomy ') + releaseColorText(rel),
+        search: squash([rel.name, releaseColorText(rel), rel.brand, partNames.join(' ')].concat(blades.map(function (b) { return (b.aliases || []).join(' '); })).join(' ')),
+        image: variantImg(image),
+        blades: rel.blades, ratchet: rel.ratchet, bit: rel.bit
       });
     });
-
-    products.sort(function (a, b) { return a.label.localeCompare(b.label); });
+    products.sort(function (a, b) { return a.label.localeCompare(b.label) || a.id.localeCompare(b.id); });
     return products;
   }
 
@@ -524,6 +478,11 @@
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#1f2330"/><text x="50" y="55" font-size="12" fill="#5b6178" text-anchor="middle" font-family="sans-serif">no image</text></svg>'
   );
   function partImg(p) { return p.image || PLACEHOLDER_IMG; }
+  // Shows the color you own, when there's a photo of it.
+  function ownedPartImg(cat, p) {
+    var mine = partVariants(cat, p.id).find(function (v) { return v.image && ownedVariantCount(cat, p.id, v.key); });
+    return mine ? mine.image : partImg(p);
+  }
 
   function partCardHTML(cat, p) {
     var copies = ownedCount(cat, p.id);
@@ -545,7 +504,7 @@
     return (
       '<div class="part-card' + (owned ? ' owned' : '') + '" data-cat="' + cat + '" data-id="' + escapeAttr(p.id) + '">' +
         '<div class="owned-check">' + (owned ? (copies > 1 ? '×' + copies : '✓') : '') + '</div>' +
-        '<img src="' + partImg(p) + '" alt="' + escapeAttr(name) + '" loading="lazy" onerror="this.style.opacity=0.2">' +
+        '<img src="' + ownedPartImg(cat, p) + '" alt="' + escapeAttr(name) + '" loading="lazy" onerror="this.style.opacity=0.2">' +
         '<div class="part-name">' + escapeHtml(name) + ' ' + metaTierBadgeHTML(cat, p.id) + '</div>' +
         '<div class="part-sub">' + escapeHtml(sub) + '</div>' +
         (p.type ? '<span class="type-badge type-' + p.type + '">' + p.type + '</span>' : '') + ' ' + tag +
@@ -582,7 +541,7 @@
   // Copies owned per color variant. Variants you own (plus "not specified")
   // stay visible; the rest fold away, since a common ratchet has dozens.
   function variantSectionHTML(cat, id) {
-    var variants = partVariants(cat, id);
+    var variants = partVariants(cat, id).slice();
     var known = {};
     variants.forEach(function (v) { known[v.key] = true; });
     // A copy stored under a release no longer in the data still counts.
@@ -591,7 +550,7 @@
     });
     function row(v) {
       var n = ownedVariantCount(cat, id, v.key);
-      return '<div class="variant-row' + (n ? ' owned' : '') + '"><div><div class="name">' + escapeHtml(v.label) + '</div>' +
+      return '<div class="variant-row' + (n ? ' owned' : '') + '">' + (v.key ? '<img src="' + (v.image || PLACEHOLDER_IMG) + '" alt="" loading="lazy">' : '') + '<div><div class="name">' + escapeHtml(v.label) + '</div>' +
         (v.sub ? '<div class="reason">' + escapeHtml(v.sub) + '</div>' : '') + '</div>' +
         stepperHTML(n, 'data-key="' + escapeAttr(v.key) + '"') + '</div>';
     }
@@ -619,14 +578,12 @@
       rows.push(['Weight', typeof p.weight === 'number' ? p.weight + ' g' : 'Not published']);
       rows.push(['Contact points', p.contactPoints != null ? p.contactPoints : '—']);
       if (p.productCode) rows.push(['Product code', p.productCode]);
-      if (p.includedIn && p.includedIn.length) rows.push(['Included in', p.includedIn.join(', ')]);
     } else if (cat === 'ratchets') {
       rows.push(['Type', p.type]);
       rows.push(['Contact points', p.contactPoints != null ? p.contactPoints : '—']);
       rows.push(['Height', p.height != null ? p.height + ' dmm' : '—']);
       rows.push(['Metal', p.isMetal ? 'Yes' : 'No']);
       rows.push(['Simplified design', p.isSimple ? 'Yes' : 'No']);
-      if (p.includedIn && p.includedIn.length) rows.push(['Included in', p.includedIn.join(', ')]);
     } else {
       rows.push(['Type', p.type]);
       rows.push(['Tip shape', p.shape || '—']);
@@ -634,13 +591,12 @@
       rows.push(['Shaft width', p.shaftWidth != null ? p.shaftWidth : '—']);
       rows.push(['Height', p.height != null ? p.height : '—']);
       rows.push(['Fused (integrated ratchet)', p.isFused ? 'Yes' : 'No']);
-      if (p.includedIn && p.includedIn.length) rows.push(['Included in', p.includedIn.join(', ')]);
     }
     if (p.aliases && p.aliases.length) rows.push(['Also known as', p.aliases.join(', ')]);
 
     document.getElementById('modalContent').innerHTML =
       '<div class="modal-content">' +
-      '<img src="' + partImg(p) + '" alt="' + escapeAttr(name) + '">' +
+      '<img src="' + ownedPartImg(cat, p) + '" alt="' + escapeAttr(name) + '">' +
       '<h2 style="margin:0 0 4px">' + escapeHtml(name) + ' <span style="font-weight:400;color:var(--text-dim);font-size:14px">(' + id + ')</span> ' + metaTierBadgeHTML(cat, id) + '</h2>' +
       (p.metaNote ? '<p class="hint" style="margin:0 0 4px">' + escapeHtml(p.metaNote) + (p.metaUpdated ? ' (as of ' + escapeHtml(p.metaUpdated) + ')' : '') + '</p>' : '') +
       (p.note ? '<p class="hint" style="margin:0 0 10px">' + escapeHtml(p.note) + '</p>' : '') +
@@ -765,7 +721,7 @@
   }
   // How many complete copies of this exact release are owned.
   function fullBeyCount(p) {
-    return minOverParts(p, function (cat, id) { return ownedVariantCount(cat, id, p.variantKey); });
+    return minOverParts(p, function (cat, id) { return ownedVariantCount(cat, id, p.id); });
   }
   // True when every part is owned but with no release recorded (typical of
   // anything added before variants existed) — it can be labeled as this
@@ -774,7 +730,7 @@
     return minOverParts(p, function (cat, id) { return ownedVariantCount(cat, id, ''); }) > 0;
   }
   function changeFullBey(p, delta) {
-    productParts(p).forEach(function (x) { changeOwned(x[0], x[1], p.variantKey, delta); });
+    productParts(p).forEach(function (x) { changeOwned(x[0], x[1], p.id, delta); });
     saveStore();
   }
   function labelFullBey(p) {
@@ -836,15 +792,14 @@
   function renderFbResults(query) {
     var words = query.split(/\s+/).filter(Boolean).map(squash);
     var filtered = FULL_BEY_PRODUCTS.filter(function (p) {
-      var hay = squash(p.label + ' ' + p.sub);
-      return words.every(function (w) { return hay.indexOf(w) !== -1; });
+      return words.every(function (w) { return p.search.indexOf(w) !== -1; });
     });
     var results = document.getElementById('fbResults');
     if (!filtered.length) {
       results.innerHTML = '<div class="empty-state">No matches. If this bey truly isn\'t catalogued, close this and use "+ Add a part I own" instead.</div>';
       return;
     }
-    results.innerHTML = filtered.slice(0, 80).map(function (p) {
+    results.innerHTML = (filtered.length > 80 ? '<div class="hint">Showing 80 of ' + filtered.length + ' — type more to narrow it down.</div>' : '') + filtered.slice(0, 80).map(function (p) {
       var n = fullBeyCount(p);
       var idAttr = 'data-set="' + escapeAttr(p.id) + '"';
       return '<div class="suggested-part-row">' +
@@ -894,7 +849,7 @@
     var showCX = true;
     selBlade.innerHTML = '<option value="">— standard blade —</option>' +
       (ownedOnly ? bladeOptions.filter(function (b) { return isOwned('blades', b.id); }) : bladeOptions)
-        .map(function (b) { return '<option value="' + b.id + '">' + escapeHtml(b.name) + ' (' + b.productCode + ')</option>'; }).join('');
+        .map(function (b) { return '<option value="' + b.id + '">' + escapeHtml(b.name) + (b.productCode ? ' (' + b.productCode + ')' : '') + '</option>'; }).join('');
     selLock.innerHTML = optionsHTML(CX_LOCKCHIPS, 'blades', ownedOnly);
     selMain.innerHTML = optionsHTML(CX_MAINBLADES, 'blades', ownedOnly);
     selAssist.innerHTML = optionsHTML(CX_ASSISTBLADES, 'blades', ownedOnly);
@@ -1717,9 +1672,9 @@
       .filter(function (b) { return !isOwned('blades', b.id) && b.type === role && (TIER_RANK[b.metaTier] || typeof b.weight === 'number'); })
       .map(function (b) { return candidateFor('blades', b, bladeGap, ' in your blades'); });
     var missingRatchets = RATCHETS.filter(function (r) { return !isOwned('ratchets', r.id) && r.type === role; })
-      .map(function (r) { return candidateFor('ratchets', r, ratchetGap, ' · used in ' + (r.includedIn || []).length + ' sets'); });
+      .map(function (r) { return candidateFor('ratchets', r, ratchetGap, ' · used in ' + partVariants('ratchets', r.id).length + ' sets'); });
     var missingBits = BITS.filter(function (b) { return !isOwned('bits', b.id) && b.type === role; })
-      .map(function (b) { return candidateFor('bits', b, bitGap, ' · used in ' + (b.includedIn || []).length + ' sets'); });
+      .map(function (b) { return candidateFor('bits', b, bitGap, ' · used in ' + partVariants('bits', b.id).length + ' sets'); });
 
     var all = missingBlades.concat(missingRatchets, missingBits);
     all.sort(function (a, b) { return a.tierRank !== b.tierRank ? b.tierRank - a.tierRank : b.gapScore - a.gapScore; });

@@ -742,6 +742,15 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+.variant-row img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  background: #0b0d13;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
 .variant-row .name { font-size: 13px; }
 .variant-row.owned .name { color: var(--stamina); font-weight: 600; }
 .variant-row .reason { font-size: 11px; color: var(--text-dim); }
